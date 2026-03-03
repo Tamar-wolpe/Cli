@@ -1,49 +1,42 @@
-﻿
-using System.CommandLine;
+﻿using System.CommandLine;
+
+// הגדרת RootCommand
+var rootCommand = new RootCommand("CLI לאריזת קוד - מאחד קבצי מקור לקובץ אחד");
+
+#region Options Definition
 
 var languageOption = new Option<string>(
-    "--language",
-    "שפת הקוד (או all לכל הקבצים)"
-);
-languageOption.AddAlias("-l");
-languageOption.IsRequired = true;
+    new[] { "--language", "-l" },
+    "שפת הקוד (למשל cs, py) או 'all' לכל סוגי הקבצים הנתמכים") 
+    { IsRequired = true };
 
 var outputOption = new Option<string>(
-    "--output",
-    "שם קובץ ה-bundle שיווצר (אפשר גם עם ניתוב מלא)"
-);
-outputOption.AddAlias("-o");
-outputOption.IsRequired = true;
+    new[] { "--output", "-o" },
+    "שם קובץ היעד (bundle) שיווצר") 
+    { IsRequired = true };
 
 var noteOption = new Option<bool>(
-    "--note",
-    "האם להוסיף הערה עם שם הקובץ המקורי"
-);
-noteOption.AddAlias("-n");
+    new[] { "--note", "-n" },
+    "האם להוסיף הערה עם נתיב הקובץ המקורי לפני התוכן שלו");
 
 var removeEmptyLinesOption = new Option<bool>(
-    "--remove-empty-lines",
-    "האם למחוק שורות ריקות"
-);
-removeEmptyLinesOption.AddAlias("-r");
+    new[] { "--remove-empty-lines", "-r" },
+    "האם למחוק שורות ריקות מקבצי המקור");
 
 var authorOption = new Option<string>(
-    "--author",
-    "שם היוצר שירשם בראש הקובץ"
-);
-authorOption.AddAlias("-a");
+    new[] { "--author", "-a" },
+    "שם היוצר שיופיע בראש הקובץ המאוחד");
 
-
-// ---------- אופציה חדשה: sort ----------
 var sortOption = new Option<string>(
-    "--sort",
-    "סדר הקבצים בקובץ bundle: name (ברירת מחדל) או type"
-);
-sortOption.AddAlias("-s");
-sortOption.SetDefaultValue("name"); // ברירת מחדל
+    new[] { "--sort", "-s" },
+    () => "name",
+    "סדר הקבצים בקובץ: 'name' (לפי שם) או 'type' (לפי סיומת)");
 
-var bundleCommand = new Command("bundle", "מאחד קבצי קוד לקובץ אחד");
+#endregion
 
+#region Bundle Command
+
+var bundleCommand = new Command("bundle", "מאחד קבצי קוד לקובץ אחד לפי הגדרות");
 bundleCommand.AddOption(languageOption);
 bundleCommand.AddOption(outputOption);
 bundleCommand.AddOption(noteOption);
@@ -51,54 +44,17 @@ bundleCommand.AddOption(removeEmptyLinesOption);
 bundleCommand.AddOption(authorOption);
 bundleCommand.AddOption(sortOption);
 
-
-bundleCommand.SetHandler((
-    string language,
-    string output,
-    bool note,
-    bool removeEmptyLines,
-    string author,
-    string sort) =>
+bundleCommand.SetHandler((string language, string output, bool note, bool removeEmptyLines, string author, string sort) =>
 {
-    string[] excludedFolders = { "bin", "obj", "debug" };
     var currentDirectory = Directory.GetCurrentDirectory();
+    string[] excludedFolders = { "bin", "obj", "debug", ".git" };
 
-    var allFiles = Directory.GetFiles(currentDirectory, "*.*", SearchOption.AllDirectories)
-        .Where(file =>
-        {
-            string relativePath = Path.GetRelativePath(currentDirectory, file);
-            return !excludedFolders.Any(folder =>
-                relativePath.Split(Path.DirectorySeparatorChar).Contains(folder));
-        });
+    var matchingFiles = FileProcessor.GetMatchingFiles(currentDirectory, language, excludedFolders, sort);
 
-    IEnumerable<string> matchingFiles;
-
-    if (language.ToLower() == "all")
-    {
-        string[] codeExtensions = { ".cs", ".js", ".ts", ".py", ".java", ".cpp", ".c", ".html", ".css" };
-        matchingFiles = allFiles.Where(file => codeExtensions.Contains(Path.GetExtension(file)));
-    }
-    else
-    {
-        string extension = "." + language.ToLower();
-        matchingFiles = allFiles.Where(file => Path.GetExtension(file).ToLower() == extension);
-    }
-
-    if (sort.ToLower() == "type")
-    {
-        matchingFiles = matchingFiles
-            .OrderBy(f => Path.GetExtension(f))
-            .ThenBy(f => Path.GetFileName(f));
-    }
-    else
-    {
-        matchingFiles = matchingFiles
-            .OrderBy(f => Path.GetFileName(f));
-    }
     try
     {
         using var writer = new StreamWriter(output);
-
+        
         if (!string.IsNullOrWhiteSpace(author))
         {
             writer.WriteLine($"// Author: {author}");
@@ -109,85 +65,104 @@ bundleCommand.SetHandler((
         {
             if (note)
             {
-                var relative = Path.GetRelativePath(currentDirectory, file);
-                writer.WriteLine($"// File: {relative}");
+                writer.WriteLine($"// File: {Path.GetRelativePath(currentDirectory, file)}");
             }
 
             var lines = File.ReadAllLines(file);
-
             foreach (var line in lines)
             {
-                if (removeEmptyLines && string.IsNullOrWhiteSpace(line))
-                    continue;
-
+                if (removeEmptyLines && string.IsNullOrWhiteSpace(line)) continue;
                 writer.WriteLine(line);
             }
-
             writer.WriteLine(); // רווח בין קבצים
         }
-
-        Console.WriteLine($"✅ נוצר קובץ bundle: {output}");
+        Console.WriteLine($"✅ הצלחה! נוצר קובץ bundle בנתיב: {output}");
     }
     catch (Exception ex)
     {
-        Console.WriteLine($"❌ שגיאה ביצירת הקובץ: {ex.Message}");
+        Console.WriteLine($"❌ שגיאה בכתיבת הקובץ: {ex.Message}");
     }
 
 }, languageOption, outputOption, noteOption, removeEmptyLinesOption, authorOption, sortOption);
-// הגדרת RootCommand והפעלה
-var rootCommand = new RootCommand("CLI לאריזת קוד");
-rootCommand.AddCommand(bundleCommand);
 
-var createRspCommand = new Command("create-rsp", "יוצר קובץ תגובה עם פקודת bundle מוכנה");
+#endregion
+
+#region Create-Rsp Command
+
+var createRspCommand = new Command("create-rsp", "עוזר אינטראקטיבי ליצירת קובץ תגובה (Response File)");
 
 createRspCommand.SetHandler(async () =>
 {
+    Console.Write("📌 שפה (cs, py, js... או all): ");
+    string language = Console.ReadLine() ?? "all";
 
-    Console.Write("📌 language (cs, py, js... או all): ");
-    string language = Console.ReadLine() ?? "";
+    Console.Write("📁 שם קובץ פלט: ");
+    string output = Console.ReadLine() ?? "bundle.txt";
 
-    Console.Write("📁 output (שם קובץ): ");
-    string output = Console.ReadLine() ?? "";
-
-    Console.Write("📌 note (y/n): ");
+    Console.Write("📌 להוסיף הערת מקור? (y/n): ");
     bool note = Console.ReadLine()?.Trim().ToLower() == "y";
 
-    Console.Write("🧹 remove-empty-lines (y/n): ");
+    Console.Write("🧹 למחוק שורות ריקות? (y/n): ");
     bool removeEmpty = Console.ReadLine()?.Trim().ToLower() == "y";
 
-    Console.Write("✍️ author (או ריק): ");
+    Console.Write("✍️ שם מחבר (אופציונלי): ");
     string author = Console.ReadLine() ?? "";
 
-    // בניית שורת פקודה
-    List<string> parts = new()
-    {
-        "bundle",
-        $"-l {language}",
-        $"-o \"{output}\""
-    };
-
+    List<string> parts = new() { "bundle", $"-l {language}", $"-o \"{output}\"" };
     if (note) parts.Add("-n");
     if (removeEmpty) parts.Add("-r");
     if (!string.IsNullOrWhiteSpace(author)) parts.Add($"-a \"{author}\"");
 
     string fullCommand = string.Join(" ", parts);
-
-    Console.Write("📄 שם קובץ ה-rsp לשמור אליו (למשל mycmd.rsp): ");
+    Console.Write("📄 שם קובץ ה-rsp לשמירה (למשל myconfig.rsp): ");
     string rspFile = Console.ReadLine() ?? "command.rsp";
 
     try
     {
         await File.WriteAllTextAsync(rspFile, fullCommand);
-        Console.WriteLine($"✅ נשמר בהצלחה לקובץ: {rspFile}");
+        Console.WriteLine($"✅ קובץ ה-Response נשמר בהצלחה: {rspFile}");
+        Console.WriteLine($"ניתן להריץ אותו בעזרת: @{rspFile}");
     }
     catch (Exception ex)
     {
-        Console.WriteLine($"❌ שגיאה בשמירה: {ex.Message}");
+        Console.WriteLine($"❌ שגיאה בשמירת הקובץ: {ex.Message}");
     }
 });
+
+#endregion
+
+rootCommand.AddCommand(bundleCommand);
 rootCommand.AddCommand(createRspCommand);
 
 await rootCommand.InvokeAsync(args);
 
+// לוגיקת עיבוד הקבצים
+public static class FileProcessor
+{
+    public static List<string> GetMatchingFiles(string directory, string language, string[] excludedFolders, string sort = "name")
+    {
+        var allFiles = Directory.GetFiles(directory, "*.*", SearchOption.AllDirectories)
+            .Where(file => 
+            {
+                string relativePath = Path.GetRelativePath(directory, file);
+                return !excludedFolders.Any(folder => 
+                    relativePath.Split(Path.DirectorySeparatorChar).Contains(folder));
+            });
 
+        IEnumerable<string> filtered;
+        if (language.ToLower() == "all")
+        {
+            string[] codeExtensions = { ".cs", ".js", ".ts", ".py", ".java", ".cpp", ".c", ".html", ".css" };
+            filtered = allFiles.Where(file => codeExtensions.Contains(Path.GetExtension(file).ToLower()));
+        }
+        else
+        {
+            string extension = "." + language.ToLower();
+            filtered = allFiles.Where(file => Path.GetExtension(file).ToLower() == extension);
+        }
 
+        return sort.ToLower() == "type" 
+            ? filtered.OrderBy(f => Path.GetExtension(f)).ThenBy(f => Path.GetFileName(f)).ToList()
+            : filtered.OrderBy(f => Path.GetFileName(f)).ToList();
+    }
+}
